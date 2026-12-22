@@ -3,7 +3,7 @@ import json, re, sys, threading, urllib.request, urllib.parse, webbrowser, hashl
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk,messagebox,simpledialog
-VERSION='2.0.0'
+VERSION='2.1.0'
 def version(s):
     m=re.fullmatch(r'v?(\d+)\.(\d+)(?:\.(\d+))?',s)
     if not m:raise ValueError('Неподдерживаемый тег версии')
@@ -19,21 +19,39 @@ class UpdateMixin:
         self.d.setdefault('github_repo','ToxaSM/APC-Lighting-Manager')
         if not self.d['github_repo']:self.d['github_repo']='ToxaSM/APC-Lighting-Manager'
         self.d.setdefault('auto_updates',True);self.update_result=None;self.update_busy=False
-        m=tk.Menu(menu,tearoff=False);menu.add_cascade(label='Обновления',menu=m);m.add_command(label='Настройки GitHub…',command=self.update_settings);m.add_command(label='Проверить обновления',command=lambda:self.check_update(False));self.root.after(500,self.update_poll)
+        menu.add_command(label='Обновления…',command=self.update_window21)
+        self.root.after(500,self.update_poll)
         if self.d['auto_updates'] and self.d['github_repo']:self.root.after(3000,lambda:self.check_update(True))
-    def update_settings(self):
-        w=tk.Toplevel(self.root);w.title('GitHub Releases');v=tk.StringVar(value=self.d['github_repo']);a=tk.BooleanVar(value=self.d['auto_updates']);ttk.Label(w,text='Публичный репозиторий owner/repository').pack();ttk.Entry(w,textvariable=v,width=48).pack();ttk.Checkbutton(w,text='Проверять при запуске',variable=a).pack()
+    def update_window21(self):
+        if getattr(self,'update_window',None) and self.update_window.winfo_exists():
+            self.update_window.lift();return
+        w=self.update_window=tk.Toplevel(self.root);w.title('Обновления APC Lighting Manager');w.geometry('510x310');w.transient(self.root)
+        outer=ttk.Frame(w,padding=16);outer.pack(fill='both',expand=True)
+        ttk.Label(outer,text='Установленная версия: '+VERSION,font=('Segoe UI',13,'bold')).pack(anchor='w')
+        status=self.update_status21=tk.StringVar(value='Проверка ещё не выполнена')
+        ttk.Label(outer,textvariable=status,wraplength=460).pack(anchor='w',pady=8)
+        v=tk.StringVar(value=self.d['github_repo']);a=tk.BooleanVar(value=self.d['auto_updates'])
+        ttk.Label(outer,text='Репозиторий GitHub (владелец/название)').pack(anchor='w')
+        ttk.Entry(outer,textvariable=v).pack(fill='x',pady=4)
+        ttk.Checkbutton(outer,text='Проверять новые версии при запуске',variable=a).pack(anchor='w')
         def save():
-            if v.get() and not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',v.get()):raise ValueError('Неверное имя репозитория')
-            self.d.update(github_repo=v.get(),auto_updates=a.get());self.store();w.destroy()
-        ttk.Button(w,text='Сохранить',command=lambda:self.safe(save)).pack()
+            if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',v.get()):raise ValueError('Неверное имя репозитория')
+            self.d.update(github_repo=v.get(),auto_updates=a.get());self.store();status.set('Настройки сохранены')
+        def check():
+            save();self.check_update(False)
+        ttk.Button(outer,text='Проверить обновления',command=lambda:self.safe(check)).pack(fill='x',pady=(10,3))
+        ttk.Button(outer,text='Сохранить настройки',command=lambda:self.safe(save)).pack(fill='x')
+        ttk.Button(outer,text='Открыть страницу релизов',command=lambda:webbrowser.open('https://github.com/'+self.d['github_repo']+'/releases')).pack(fill='x',pady=3)
+    def update_settings(self):self.update_window21()
+    def update_text21(self,text):
+        if getattr(self,'update_window',None) and self.update_window.winfo_exists():self.update_status21.set(text)
     def check_update(self,silent):
         if self.update_busy:return
         repo=self.d['github_repo']
         if not repo:
             if not silent:self.update_settings()
             return
-        self.update_busy=True
+        self.update_busy=True;self.update_text21('Проверяю GitHub…')
         def worker():
             try:self.update_result=(silent,release(repo),None)
             except Exception as e:self.update_result=(silent,None,str(e))
@@ -42,14 +60,14 @@ class UpdateMixin:
         if self.update_result:
             silent,result,error=self.update_result;self.update_result=None;self.update_busy=False
             if error:
-                self.status.set('GitHub: '+error)
+                self.status.set('GitHub: '+error);self.update_text21('Ошибка: '+error)
                 if not silent:messagebox.showerror('GitHub',error)
             else:
                 tag,url,asset=result
                 try:new=version(tag)>version(VERSION)
                 except ValueError:new=False
                 if new:
-                    self.status.set('Доступно обновление '+tag)
+                    self.status.set('Доступно обновление '+tag);self.update_text21('Доступна версия '+tag)
                     import psutil
                     names={self.d.get('process','Pro2.exe').casefold()}
                     from pathlib import Path
@@ -58,7 +76,9 @@ class UpdateMixin:
                         if getattr(sys,'frozen',False) and asset and re.fullmatch(r'sha256:[a-f0-9]{64}',asset.get('digest') or ''):
                             if messagebox.askyesno('Обновление',f'Скачать и установить {tag}? Программа закроется после проверки SHA-256.'):self.download20(asset)
                         elif messagebox.askyesno('Обновление',f'Доступна версия {tag}. Открыть официальный релиз для скачивания?'):webbrowser.open(url)
-                elif not silent:messagebox.showinfo('Обновление','Нет новой стабильной версии')
+                else:
+                    self.update_text21('Установлена последняя стабильная версия: '+tag)
+                    if not silent and not (getattr(self,'update_window',None) and self.update_window.winfo_exists()):messagebox.showinfo('Обновление','Нет новой стабильной версии')
         self.root.after(500,self.update_poll)
 
     def download20(self,asset):

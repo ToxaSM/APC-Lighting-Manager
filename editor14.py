@@ -3,6 +3,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import project14
+from ui21 import tip
 
 class EditorMixin:
     def setup14(self,editor):
@@ -10,9 +11,10 @@ class EditorMixin:
         ttk.Label(editor,text='Сцена из проекта CQ5').pack(anchor='w')
         self.scene_var=tk.StringVar(); self.scene_box=ttk.Combobox(editor,textvariable=self.scene_var,state='readonly',width=35); self.scene_box.pack(fill='x')
         ttk.Button(editor,text='Назначить / снять сцену',command=lambda:self.safe(self.assign_scene)).pack(fill='x')
-        ttk.Button(editor,text='MIDI Learn (выбор кнопки)',command=lambda:self.safe(self.learn_start)).pack(fill='x')
+        b=ttk.Button(editor,text='Определить кнопку (MIDI Learn)',command=lambda:self.safe(self.learn_start));b.pack(fill='x');tip(b,'Нажмите физическую кнопку APC: она выделится без запуска сцены')
         self.scene_status=tk.StringVar(value='Откройте проект CQ5 через меню Файл'); ttk.Label(editor,textvariable=self.scene_status,wraplength=300).pack(anchor='w')
         for n,b in self.buttons.items():
+            tip(b,'Левый клик — настройка; правый — меню; перетаскивание правой кнопкой — обмен; Ctrl/Shift — выделение')
             b.bind('<Control-Button-1>',lambda e,n=n:self.multiselect(n,False)); b.bind('<Shift-Button-1>',lambda e,n=n:self.multiselect(n,True)); b.bind('<ButtonPress-3>',lambda e,n=n:self.drag_start(n)); b.bind('<ButtonRelease-3>',self.drag_end)
         self.root.bind('<Control-z>',lambda e:self.safe(self.undo14)); self.root.bind('<Control-y>',lambda e:self.safe(self.redo14))
     def snapshot(self):
@@ -31,7 +33,7 @@ class EditorMixin:
         if path:self.load_project14(path)
     def load_project14(self,path):
         raw=Path(path).read_bytes(); scenes,ctrl=project14.inspect(raw)
-        self.doc=dict(path=path,raw=raw,scenes=scenes,ctrl=ctrl,notes={},ccs={},releases={},dirty=False)
+        self.doc=dict(path=path,raw=raw,scenes=scenes,ctrl=ctrl,notes={},ccs={},releases={},targets={},dirty=False)
         self.undo_stack.clear();self.redo_stack.clear();self.update_scene()
     def notes14(self):
         if not self.doc:return {}
@@ -79,7 +81,18 @@ class EditorMixin:
     def drag_start(self,n):self.drag=n
     def drag_end(self,e):
         w=self.root.winfo_containing(e.x_root,e.y_root); n=next((k for k,b in self.buttons.items() if b==w),None); a=self.drag;self.drag=None
-        if n is None or a is None or a==n:return
+        if n is None or a is None:return
+        if a==n:
+            self.select(n)
+            menu=tk.Menu(self.root,tearoff=False)
+            menu.add_command(label='Настроить кнопку',command=lambda:self.select(n))
+            menu.add_command(label='Выбрать сцену…',command=lambda:(self.scene_box.focus_set(),self.scene_box.event_generate('<Down>')))
+            menu.add_command(label='Проверить подсветку',command=lambda:self.safe(self.test))
+            menu.add_command(label='Микшеры и фейдеры…',command=lambda:self.safe(self.mixers21))
+            menu.add_separator();menu.add_command(label='Сбросить кнопку…',command=lambda:self.safe(self.delete_pad))
+            try:menu.tk_popup(e.x_root,e.y_root)
+            finally:menu.grab_release()
+            return
         self.safe(lambda:self.swap14(a,n))
     def swap14(self,a,n):
         self.needdoc(); self.commit();self.remember(); notes=self.notes14()
@@ -87,12 +100,21 @@ class EditorMixin:
             if v==a:self.doc['notes'][i]=n
             elif v==n:self.doc['notes'][i]=a
         self.d['pads'][a],self.d['pads'][n]=self.d['pads'][n],self.d['pads'][a]; self.doc['dirty']=True;self.selection_loaded=False;self.select(n)
+    def arm_learn21(self,kind,callback):
+        if not self.bridge or not self.bridge.thread.is_alive() or not self.bridge.ready.is_set() or self.bridge.error:raise ValueError('Сначала запустите MIDI-мост')
+        self.cancel_learn21();self.learn_callback21=callback;self.bridge.arm_learn(kind)
+        self.status.set('MIDI Learn: переместите фейдер или нажмите кнопку (15 секунд)')
+        self.learn_job21=self.root.after(15000,self.cancel_learn21)
+    def cancel_learn21(self):
+        self.learn_callback21=None
+        if getattr(self,'learn_job21',None):
+            self.root.after_cancel(self.learn_job21);self.learn_job21=None
+        if self.bridge:self.bridge.cancel_learn()
     def learn_start(self):
-        if not self.bridge or not self.bridge.thread.is_alive():raise ValueError('Сначала запустите MIDI-мост')
-        self.learn=not self.learn;self.status.set('MIDI Learn: нажмите физическую кнопку (команда также передаётся PRO DMX)' if self.learn else 'MIDI Learn отменён')
-    def learned(self,m):
-        if self.learn and m.type=='note_on' and m.velocity and 0<=m.note<64:
-            self.learn=False;self.select(m.note);self.status.set(f'Выбрана физическая кнопка {m.note}')
+        if getattr(self,'learn_callback21',None):self.cancel_learn21();self.status.set('MIDI Learn отменён');return
+        def found(m):
+            self.select(m.note);self.status.set(f'Выбрана физическая кнопка {m.note}; сцена не запускалась')
+        self.arm_learn21('pad',found)
     def faders14(self):
         self.needdoc();w=tk.Toplevel(self.root);w.title('Фейдеры APC · CC48–56');rows=[r for r in self.doc['ctrl'] if r['supported']]; opts=['Не назначен']+[f"{r['index']+1}. {r['name']}" for r in rows]; vars=[]
         for cc in range(48,57):
@@ -108,7 +130,7 @@ class EditorMixin:
             self.doc['dirty']=True;self.update_scene();w.destroy()
         ttk.Button(w,text='Применить к черновику',command=lambda:self.safe(apply)).pack(pady=8)
     def groups14(self):
-        self.needdoc();w=tk.Toplevel(self.root);w.title('Release List — группа сцен'); ttk.Label(w,text='Выберите сцены одной группы. Существующие списки этих сцен будут заменены.').pack();lb=tk.Listbox(w,selectmode='extended',width=55,height=18,exportselection=False);lb.pack(fill='both',expand=True)
+        self.needdoc();w=tk.Toplevel(self.root);w.title('Группы отключения сцен (Release List)'); ttk.Label(w,text='Выберите сцены одной группы. Существующие списки этих сцен будут заменены.').pack();lb=tk.Listbox(w,selectmode='extended',width=55,height=18,exportselection=False);lb.pack(fill='both',expand=True)
         for r in self.doc['scenes']:lb.insert('end',r['name'])
         def apply(clear=False):
             ids=list(lb.curselection())
@@ -125,10 +147,10 @@ class EditorMixin:
         d=self.doc;src=Path(d['path']);
         if src.read_bytes()!=d['raw']:raise ValueError('Проект изменился на диске. Откройте заново.')
         changes=dict(d['notes']);changes.update({i:n for i,n in self.notes14().items() if n is not None})
-        out=project14.patch(d['raw'],changes,d['ccs'],d['releases']); dest=filedialog.asksaveasfilename(defaultextension='.cq5',initialfile=src.stem+'_APC.cq5',filetypes=[('CQ5','*.cq5')]);
+        out=project14.patch(d['raw'],changes,d['ccs'],d['releases'],d.get('targets',{})); dest=filedialog.asksaveasfilename(defaultextension='.cq5',initialfile=src.stem+'_APC.cq5',filetypes=[('CQ5','*.cq5')]);
         if not dest:return
         dest=Path(dest)
-        if not messagebox.askyesno('CQ5',f'Записать {dest.name}? Будут нормализованы MIDI ON/OFF всех назначенных сцен.'):return
+        if not messagebox.askyesno('CQ5',f'Записать {dest.name}? Будут сохранены назначения, группы микшеров и настройки MIDI ON/OFF всех назначенных сцен.'):return
         stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f');shutil.copy2(src,src.with_name(src.name+'.'+stamp+'.bak'))
         if dest.exists() and dest!=src:shutil.copy2(dest,dest.with_name(dest.name+'.'+stamp+'.bak'))
         temp=dest.with_name(dest.name+'.tmp');temp.write_bytes(out);os.replace(temp,dest);self.vars['project'].set(str(dest));self.load_project14(str(dest));self.store();messagebox.showinfo('CQ5','Сохранено. Проверьте проект в PRO DMX.')

@@ -10,8 +10,8 @@ class LiveMixin:
     def setup20(self,menu):
         self.live_active=[False]*64; self.live_cc=[0]*9; self.live_window=None; self.remote=None; self.remote_state={}; self.operator=False; self.virtual_bank=list(range(64))
         self.d.setdefault('profiles',{}); self.d.setdefault('macros',{}); self.d.setdefault('theme','light')
-        m=tk.Menu(menu,tearoff=False); menu.add_cascade(label='Live',menu=m)
-        for name,fn in [('Live Monitor',self.live20),('Макросы',self.macros20),('Профили мероприятий',self.profiles20),('Удалённое управление',self.remote20),('Режим оператора',self.operator20),('Светлая / тёмная тема',self.theme20),('Диагностика',self.diagnostic20)]:m.add_command(label=name,command=lambda fn=fn:self.safe(fn))
+        m=tk.Menu(menu,tearoff=False); menu.add_cascade(label='Управление сценами',menu=m)
+        for name,fn in [('Монитор сцен',self.live20),('Макросы',self.macros20),('Профили мероприятий',self.profiles20),('Удалённое управление',self.remote20),('Режим оператора',self.operator20),('Светлая / тёмная тема',self.theme20),('Диагностика',self.diagnostic20)]:m.add_command(label=name,command=lambda fn=fn:self.safe(fn))
         self.theme20(False); self.root.after(200,self.live_tick20)
     def live_send(self,n):
         if n is None:return
@@ -23,7 +23,7 @@ class LiveMixin:
         self.require_live20(); self.live_cc[i]=int(float(v)); self.bridge.commands.put(('send',mido.Message('control_change',channel=0,control=48+i,value=int(float(v)))))
     def live20(self):
         if self.live_window and self.live_window.winfo_exists():self.live_window.lift();return
-        w=self.live_window=tk.Toplevel(self.root);w.title('Live Monitor — APC');self.live_buttons={};self.live_sliders=[]
+        w=self.live_window=tk.Toplevel(self.root);w.title('Монитор сцен — APC');self.live_buttons={};self.live_sliders=[]
         g=ttk.Frame(w,padding=8);g.pack();
         for r in range(8):
             for c in range(8):
@@ -39,12 +39,12 @@ class LiveMixin:
             for slot,w in self.live_buttons.items():
                 n=self.virtual_bank[slot]
                 if n is None:w.configure(text='—',bg='#40444b',fg='white',state='disabled');continue
-                w.configure(state='normal');p=self.d['pads'][n];w.configure(text=str(n)+'\n'+p['label'][:18],bg=('#'+self.palette20[p['color']]) if self.live_active[n] else '#40444b',fg='black' if self.live_active[n] and p['color'] in (2,3,13) else 'white')
+                w.configure(state='normal');p=self.d['pads'][n];w.configure(text=str(n)+'\n'+self.pad_name21(n)[:18],bg=('#'+self.palette20[p['color']]) if self.live_active[n] else '#40444b',fg='black' if self.live_active[n] and p['color'] in (2,3,13) else 'white')
             for i,s in enumerate(self.live_sliders):
                 if s.get()!=self.live_cc[i]:
                     cmd=s.cget('command');s.configure(command='');s.set(self.live_cc[i]);s.configure(command=cmd)
             self.live_status.configure(text='Состояния по MIDI Feedback / Output; не прямое чтение DMX')
-        self.remote_state={'pads':[{'note':n,'label':p['label'],'active':self.live_active[n]} for n,p in enumerate(self.d['pads'])],'cc':list(self.live_cc)}
+        self.remote_state={'pads':[{'note':n,'label':self.pad_name21(n),'active':self.live_active[n]} for n,p in enumerate(self.d['pads'])],'cc':list(self.live_cc)}
         self.root.after(200,self.live_tick20)
     def macros20(self):
         name=simpledialog.askstring('Макрос','Имя макроса');

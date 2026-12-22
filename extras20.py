@@ -42,7 +42,7 @@ class ExtraMixin:
             self.virtual_bank=list(self.d['banks'].get(box.get(),range(64)))
             self.virtual_bank += [None]*(64-len(self.virtual_bank));w.destroy()
         ttk.Button(w,text='Создать / изменить',command=lambda:self.safe(create)).pack()
-        ttk.Button(w,text='Выбрать для Live Monitor',command=lambda:self.safe(apply)).pack()
+        ttk.Button(w,text='Выбрать для монитор сцен',command=lambda:self.safe(apply)).pack()
     def timer20(self):
         self.require_live20()
         raw=simpledialog.askstring('Таймер','Note, задержка в секундах (например 59,10)')

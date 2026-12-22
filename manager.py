@@ -8,7 +8,9 @@ import cq5
 from editor14 import EditorMixin
 from live20 import LiveMixin
 from extras20 import ExtraMixin
-from update20 import UpdateMixin
+from update20 import UpdateMixin, VERSION
+from mixers21 import MixerMixin, capture_matches
+from ui21 import tip
 mido.set_backend('mido.backends.rtmidi')
 ROOT=Path(os.getenv('LOCALAPPDATA', str(Path.home())))/'APC Lighting Manager'
 CONFIG=ROOT/'config.json'
@@ -23,7 +25,7 @@ def msg(note,pad): return mido.Message('note_on',channel=pad['level'],note=note,
 def defaults():
     p=[dict(color=0,level=0,label='',active_level=6,managed=False) for _ in range(64)]
     p[59]=dict(color=3,level=0,label='Шар белый',active_level=6,managed=True)
-    return dict(pads=p, hardware_out='',hardware_in='',virtual_in='APC_TO_PRODMX',virtual_out='PRODMX_TO_APC',exe='',project='',mode='direct',watch=False,process='Pro2.exe')
+    return dict(profiles={},macros={},theme='light',banks={},admin_pin=None,extra_inputs=[],github_repo='ToxaSM/APC-Lighting-Manager',auto_updates=True,pads=p, hardware_out='',hardware_in='',virtual_in='APC_TO_PRODMX',virtual_out='PRODMX_TO_APC',exe='',project='',mode='direct',watch=False,process='Pro2.exe')
 
 def load(path=CONFIG):
     d=defaults()
@@ -85,6 +87,25 @@ def render(n,p,on):
 class Bridge:
     def __init__(self,d,events,dark=False):
         self.d=copy.deepcopy(d); self.events=events; self.stop=threading.Event(); self.ready=threading.Event(); self.error=None; self.commands=queue.Queue(); self.thread=threading.Thread(target=self.run,daemon=True); self.active=[False]*64; self.dark=dark
+        self.learn_lock=threading.Lock();self.learn_kind=None;self.learn_deadline=0;self.learn_seen=False;self.learn_note=None
+    def arm_learn(self,kind):
+        with self.learn_lock:
+            self.learn_kind=kind;self.learn_seen=False;self.learn_deadline=time.monotonic()+15
+    def cancel_learn(self):
+        with self.learn_lock:self.learn_kind=None
+    def capture_learn(self,m):
+        with self.learn_lock:
+            if self.learn_note is not None and m.type in ('note_off','note_on') and m.note==self.learn_note and (m.type=='note_off' or m.velocity==0):
+                self.learn_note=None;return True
+            now=time.monotonic()
+            if now>self.learn_deadline:self.learn_kind=None
+            if not capture_matches(self.learn_kind,m):return False
+            if not self.learn_seen:
+                self.events.put(('learn21',m));self.learn_seen=True
+            if self.learn_kind=='pad':
+                self.learn_note=m.note;self.learn_kind=None
+            else:self.learn_deadline=now+.65
+            return True
     def run(self):
         from contextlib import ExitStack
         d=self.d; pads=d['pads']; last=[None]*64
@@ -154,6 +175,7 @@ class Bridge:
                                     if hi not in mido.get_input_names() or ho not in mido.get_output_names(): raise OSError('APC отключён')
                                     check=now+1
                                 for m in hwinput.iter_pending():
+                                    if self.capture_learn(m):continue
                                     self.events.put(('hardware',m))
                                     if not self.dark:proout.send(m)
                         except Exception as e:
@@ -171,17 +193,23 @@ class Bridge:
             self.error=str(e); self.events.put('Ошибка моста: '+str(e))
         finally: self.ready.set()
 
-class App(EditorMixin, LiveMixin, UpdateMixin, ExtraMixin):
+class App(EditorMixin, LiveMixin, UpdateMixin, ExtraMixin, MixerMixin):
     def __init__(self,root):
         self.root=root; self.d=load(); self.sel=59; self.bridge=None; self.events=queue.Queue(); self.buttons={}; self.vars={}; self.tray=None; self.launch_pending=False; self.watching=False; self.last_running=None; self.loglines=[]; self.watch_result=queue.Queue(); self.watch_busy=False
-        root.title('APC mini MK2 Lighting Manager 2.0'); root.geometry('1100x820'); root.minsize(1050,780)
+        root.title('APC mini MK2 Lighting Manager '+VERSION); root.geometry('1100x820'); root.minsize(1050,780)
         self.icon_path=Path(__file__).resolve().with_name('apc.ico')
         if self.icon_path.exists():
             try: root.iconbitmap(str(self.icon_path))
             except tk.TclError: pass
         top=ttk.Frame(root,padding=12); top.pack(fill='both',expand=True)
         ttk.Label(top,text='APC mini MK2  /  Lighting Manager',font=('Segoe UI',20,'bold')).pack(anchor='w')
-        ttk.Label(top,text='Начальная подсветка • 64 RGB-кнопки • PRO DMX 2').pack(anchor='w',pady=(0,12))
+        toolbar=ttk.Frame(top);toolbar.pack(fill='x',pady=(8,10))
+        for name,fn,helptext in [
+            ('Открыть CQ5…',self.project_open14,'Открыть проект PRO DMX для редактирования'),
+            ('Микшеры…',self.mixers21,'Выбрать фейдер и сцены, яркостью которых он управляет'),
+            ('Монитор',self.live20,'Управление сценами и уровнями через MIDI-мост'),
+            ('Запустить PRO DMX',self.start,'Запустить PRO DMX с выбранным режимом подключения')]:
+            btn=ttk.Button(toolbar,text=name,command=lambda fn=fn:self.safe(fn));btn.pack(side='left',padx=(0,6));tip(btn,helptext)
         body=ttk.Frame(top); body.pack(fill='both',expand=True)
         grid=ttk.LabelFrame(body,text='Матрица APC — вид сверху',padding=8); grid.pack(side='left',anchor='n')
         # Fixed pixel cells: labels and window resizing cannot change pad geometry.
@@ -213,22 +241,20 @@ class App(EditorMixin, LiveMixin, UpdateMixin, ExtraMixin):
         for key in ('hardware_in','hardware_out','virtual_in','virtual_out','exe','project'):
             self.vars[key]=tk.StringVar(value=self.d[key])
         self.mode=tk.StringVar(value=self.d['mode']); self.settings_window=None
-        menu=tk.Menu(root); root.config(menu=menu)
+        menu=tk.Menu(root,tearoff=False); root.config(menu=menu)
         def section(name, entries):
             m=tk.Menu(menu,tearoff=False); menu.add_cascade(label=name,menu=m)
             for label,fn in entries:
                 if label is None: m.add_separator()
                 else: m.add_command(label=label,command=lambda fn=fn:self.safe(fn))
             return m
-        section('Файл',[('Сохранить конфигурацию',self.store),('Импорт JSON…',self.import_config),('Экспорт JSON…',self.export_config),(None,None),('Открыть проект CQ5…',self.project_open14),('Сохранить проект CQ5…',self.save_project14),('Импорт названий и цветов',self.sync_pads14),(None,None),('Выход',self.quit)])
-        section('Настройки',[('Подключение и запуск…',self.connection_settings),('Автоматизация…',self.automation),('Обновить MIDI-порты',self.refresh)])
-        section('Управление',[('Применить 64 LED',self.apply),('Запустить PRO DMX',self.start),('Запустить только мост',lambda:self.start(False)),('Остановить мост',self.stop_bridge),('Свернуть в трей',self.hide)])
-        section('Редактирование',[('Отменить Ctrl+Z',self.undo14),('Повторить Ctrl+Y',self.redo14),('Массовая настройка Ctrl/Shift',self.mass14),('Фейдеры…',self.faders14),('Группы Release List…',self.groups14)])
-        section('Сервис',[('Журнал MIDI',self.show_log),('Сохранить журнал…',self.save_log)])
-        section('Справка',[('О программе',lambda:messagebox.showinfo('О программе','APC mini MK2 Lighting Manager 2.0\nРедактор подсветки и MIDI-мост для PRO DMX 2.3.1.'))])
+        file_menu=section('Файл',[('Сохранить настройки панели',self.store),('Импорт настроек JSON…',self.import_config),('Резервная копия JSON…',self.export_config),(None,None),('Открыть проект PRO DMX (CQ5)…',self.project_open14),('Сохранить проект PRO DMX (CQ5)…',self.save_project14),(None,None),('Выход',self.quit)])
+        device_menu=section('Устройства',[('Подключение и запуск…',self.connection_settings),('Автозапуск и наблюдение…',self.automation),('Обновить список MIDI-портов',self.refresh),(None,None),('Отправить подсветку',self.apply),('Запустить только MIDI-мост',lambda:self.start(False)),('Остановить MIDI-мост',self.stop_bridge),('Свернуть в трей',self.hide)])
+        pro_menu=section('PRO DMX',[('Микшеры и фейдеры…',self.mixers21),('Группы отключения сцен (Release List)…',self.groups14),('Импорт названий и цветов сцен',self.sync_pads14),(None,None),('Запустить PRO DMX',self.start),('Отменить действие (Ctrl+Z)',self.undo14),('Повторить действие (Ctrl+Y)',self.redo14),('Массовая настройка кнопок',self.mass14)])
+        help_menu=section('Справка',[('О программе',lambda:messagebox.showinfo('О программе','APC mini MK2 Lighting Manager '+VERSION+'\nРедактор подсветки и MIDI-мост для PRO DMX 2.3.1.')),('Журнал MIDI',self.show_log),('Сохранить журнал…',self.save_log)])
         root.bind('<Control-s>',lambda e:self.safe(self.store))
         root.bind('<Control-o>',lambda e:self.safe(self.project_open14))
-        self.palette20=COLORS; self.setup20(menu); self.extras_setup(menu); self.setup_updates(menu); self.select(59);
+        self.palette20=COLORS; self.setup20(pro_menu); self.extras_setup(device_menu); self.setup_updates(help_menu); self.select(59);
         if self.d['project'] and Path(self.d['project']).is_file(): self.safe(lambda:self.load_project14(self.d['project']))
         self.safe(self.refresh); root.after(100,self.poll); root.protocol('WM_DELETE_WINDOW',self.close)
     def connection_settings(self):
@@ -279,9 +305,12 @@ class App(EditorMixin, LiveMixin, UpdateMixin, ExtraMixin):
         d=load(p)
         if self.bridge and self.bridge.thread.is_alive():raise RuntimeError('Остановите мост перед импортом')
         self.store(); shutil.copy2(CONFIG,ROOT/('backup-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.json'))
-        self.d=d
+        if self.doc and self.doc['dirty'] and not messagebox.askyesno('CQ5','Отбросить несохранённый проект?'):return
+        self.d=d; self.doc=None; self.undo_stack.clear();self.redo_stack.clear(); self.selection_loaded=False
         for k,v in self.vars.items():v.set(d[k])
         self.mode.set(d['mode']); self.replace_pads(d['pads'])
+        if d['project'] and Path(d['project']).is_file():self.load_project14(d['project'])
+        self.theme20(False)
     def show_log(self):
         w=tk.Toplevel(self.root); w.title('MIDI: PRO DMX → APC'); w.geometry('750x480'); self.logwidget=tk.Text(w); self.logwidget.pack(fill='both',expand=True); self.logwidget.insert('end','\n'.join(self.loglines)+'\n')
         ttk.Button(w,text='Сохранить журнал',command=lambda:self.safe(self.save_log)).pack()
@@ -386,9 +415,14 @@ class App(EditorMixin, LiveMixin, UpdateMixin, ExtraMixin):
     def browse(self,k):
         p=filedialog.askopenfilename(filetypes=[('EXE','*.exe'),('Все файлы','*.*')] if k=='exe' else [('Все файлы','*.*')]);
         if p:self.vars[k].set(p)
+    def pad_name21(self,n):
+        for i,note in self.notes14().items():
+            if note==n:return self.doc['scenes'][i]['name'] or self.d['pads'][n]['label']
+        return self.d['pads'][n]['label']
     def redraw(self):
+        scene_names={n:self.doc['scenes'][i]['name'] for i,n in self.notes14().items() if n is not None}
         for n,b in self.buttons.items():
-            p=self.d['pads'][n]; c=COLORS[p['color']]; rgb=[int(c[i:i+2],16) for i in (0,2,4)]; factor=max(.27,LEVELS[p['level']]/100); bg='#'+''.join(f'{max(28,int(x*factor)):02x}' for x in rgb); fg='black' if sum(int(bg[i:i+2],16) for i in (1,3,5))>460 else 'white'; b.configure(bg=bg,fg=fg,activebackground=bg,relief='sunken' if n==self.sel or n in self.multi else 'raised',text=f'{n}\n{p["label"][:18]}'+('…' if len(p['label'])>18 else '') if p['label'] else str(n))
+            p=self.d['pads'][n]; name=scene_names.get(n) or p['label']; c=COLORS[p['color']]; rgb=[int(c[i:i+2],16) for i in (0,2,4)]; factor=max(.27,LEVELS[p['level']]/100); bg='#'+''.join(f'{max(28,int(x*factor)):02x}' for x in rgb); fg='black' if sum(int(bg[i:i+2],16) for i in (1,3,5))>460 else 'white'; b.configure(bg=bg,fg=fg,activebackground=bg,relief='sunken' if n==self.sel or n in self.multi else 'raised',text=f'{n}\n{name[:18]}'+('…' if len(name)>18 else '') if name else str(n))
     def select(self,n):
         if getattr(self,'selection_loaded',False): self.commit()
         self.sel=n; self.multi={n}; self.anchor=n; self.selection_loaded=True; p=self.d['pads'][n]; self.title.configure(text=f'Кнопка MIDI Note {n}'); self.label.set(p['label']); self.level.set(str(LEVELS[p['level']])+'%'); self.active_level.set(str(LEVELS[p['active_level']])+'%'); self.managed.set(p['managed']); self.color(p['color']); self.redraw(); self.update_scene()
@@ -435,6 +469,7 @@ class App(EditorMixin, LiveMixin, UpdateMixin, ExtraMixin):
         if '--launch' in sys.argv and self.launch_pending: self.hide()
     def stop_bridge(self):
         self.watching=False
+        self.cancel_learn21()
         if hasattr(self,"timer_jobs"):self.cancel_timers()
         if getattr(self,'watch_timer',None):
             self.root.after_cancel(self.watch_timer); self.watch_timer=None
@@ -444,8 +479,12 @@ class App(EditorMixin, LiveMixin, UpdateMixin, ExtraMixin):
         try:
             while True:
                 event=self.events.get_nowait()
+                if isinstance(event,tuple) and event[0]=='learn21':
+                    cb=getattr(self,'learn_callback21',None);self.learn_callback21=None
+                    if cb:self.safe(lambda:cb(event[1]))
+                    continue
                 if isinstance(event,tuple) and event[0]=='hardware':
-                    self.learned(event[1]); m=event[1]
+                    m=event[1]
                     if m.type=='control_change' and 48<=m.control<=56:self.live_cc[m.control-48]=m.value
                     continue
                 if isinstance(event,tuple) and event[0]=='remote':
