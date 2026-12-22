@@ -3,7 +3,7 @@ import json, re, sys, threading, urllib.request, urllib.parse, webbrowser, hashl
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk,messagebox,simpledialog
-VERSION='2.1.0'
+VERSION='2.2.0'
 def version(s):
     m=re.fullmatch(r'v?(\d+)\.(\d+)(?:\.(\d+))?',s)
     if not m:raise ValueError('Неподдерживаемый тег версии')

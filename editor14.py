@@ -10,9 +10,9 @@ class EditorMixin:
         self.doc=None; self.undo_stack=[]; self.redo_stack=[]; self.multi={59}; self.anchor=59; self.drag=None; self.learn=False
         ttk.Label(editor,text='Сцена из проекта CQ5').pack(anchor='w')
         self.scene_var=tk.StringVar(); self.scene_box=ttk.Combobox(editor,textvariable=self.scene_var,state='readonly',width=35); self.scene_box.pack(fill='x')
-        ttk.Button(editor,text='Назначить / снять сцену',command=lambda:self.safe(self.assign_scene)).pack(fill='x')
-        b=ttk.Button(editor,text='Определить кнопку (MIDI Learn)',command=lambda:self.safe(self.learn_start));b.pack(fill='x');tip(b,'Нажмите физическую кнопку APC: она выделится без запуска сцены')
-        self.scene_status=tk.StringVar(value='Откройте проект CQ5 через меню Файл'); ttk.Label(editor,textvariable=self.scene_status,wraplength=300).pack(anchor='w')
+        row=ttk.Frame(editor);row.pack(fill='x',pady=(5,0))
+        ttk.Button(row,text='Назначить / снять',command=lambda:self.safe(self.assign_scene)).pack(side='left',expand=True,fill='x')
+        b=ttk.Button(row,text='MIDI Learn',command=lambda:self.safe(self.learn_start));b.pack(side='left',padx=(6,0));tip(b,'Нажмите физическую кнопку APC для выбора без запуска сцены')
         for n,b in self.buttons.items():
             tip(b,'Левый клик — настройка; правый — меню; перетаскивание правой кнопкой — обмен; Ctrl/Shift — выделение')
             b.bind('<Control-Button-1>',lambda e,n=n:self.multiselect(n,False)); b.bind('<Shift-Button-1>',lambda e,n=n:self.multiselect(n,True)); b.bind('<ButtonPress-3>',lambda e,n=n:self.drag_start(n)); b.bind('<ButtonRelease-3>',self.drag_end)

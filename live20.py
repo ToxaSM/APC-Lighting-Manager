@@ -4,7 +4,7 @@ from tkinter import ttk, messagebox, simpledialog
 import copy, json, secrets, threading, queue, time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import mido
+import mido, studio
 
 class LiveMixin:
     def setup20(self,menu):
@@ -27,19 +27,30 @@ class LiveMixin:
         g=ttk.Frame(w,padding=8);g.pack();
         for r in range(8):
             for c in range(8):
-                n=(7-r)*8+c;f=tk.Frame(g,width=76,height=60);f.grid(row=r,column=c,padx=2,pady=2);f.pack_propagate(False);b=tk.Button(f,wraplength=68,command=lambda n=n:self.safe(lambda:self.live_send(self.virtual_bank[n])));b.pack(fill='both',expand=True);self.live_buttons[n]=b
+                n=(7-r)*8+c
+                b=studio.Pad(g,self,n,76,54,lambda n=n:self.safe(lambda:self.live_send(self.virtual_bank[n])))
+                b.grid(row=r,column=c,padx=3,pady=3);self.live_buttons[n]=b
         f=ttk.Frame(w);f.pack();
         for i in range(9):
-            a=ttk.Frame(f);a.pack(side='left');ttk.Label(a,text='Master' if i==8 else str(i+1)).pack();s=tk.Scale(a,from_=127,to=0,length=120,command=lambda v,i=i:self.safe(lambda:self.cc20(i,v)));s.pack();self.live_sliders.append(s)
+            a=ttk.Frame(f);a.pack(side='left');ttk.Label(a,text='Master' if i==8 else str(i+1)).pack();s=tk.Scale(a,from_=127,to=0,length=110,bg=self.ink[1],fg=self.ink[4],troughcolor=self.ink[2],activebackground=self.ink[6],highlightthickness=0,bd=0,sliderrelief='flat',command=lambda v,i=i:self.safe(lambda:self.cc20(i,v)));s.pack();self.live_sliders.append(s)
         self.live_status=ttk.Label(w,text='');self.live_status.pack();self.live_macros=ttk.Frame(w);self.live_macros.pack();
         for name in self.d['macros']:ttk.Button(self.live_macros,text=name,command=lambda n=name:self.safe(lambda:self.run_macro20(n))).pack(side='left')
     def live_tick20(self):
+        previous=self.live_active
         b=self.bridge; self.live_active=list(b.active) if b and b.thread.is_alive() and not b.dark else [False]*64
+        status='Мост выключен'
+        if b and b.thread.is_alive():
+            status='Ожидание APC' if not b.ready.is_set() else ('Ожидание PRO DMX' if b.dark else '●  MIDI-мост подключён')
+        self.connection.configure(text=status)
+        if previous!=self.live_active:self.redraw()
         if self.live_window and self.live_window.winfo_exists():
             for slot,w in self.live_buttons.items():
                 n=self.virtual_bank[slot]
-                if n is None:w.configure(text='—',bg='#40444b',fg='white',state='disabled');continue
-                w.configure(state='normal');p=self.d['pads'][n];w.configure(text=str(n)+'\n'+self.pad_name21(n)[:18],bg=('#'+self.palette20[p['color']]) if self.live_active[n] else '#40444b',fg='black' if self.live_active[n] and p['color'] in (2,3,13) else 'white')
+                color=self.d['pads'][n]['color'] if n is not None else 0
+                state=(n,self.pad_name21(n) if n is not None else '',color,self.live_active[n] if n is not None else False,self.ink)
+                if getattr(w,'last',None)!=state:
+                    w.last=state;w.note=n if n is not None else '–'
+                    w.draw(state[1],'#'+self.palette20[color] if color else None,state[3],n is not None,state[3])
             for i,s in enumerate(self.live_sliders):
                 if s.get()!=self.live_cc[i]:
                     cmd=s.cget('command');s.configure(command='');s.set(self.live_cc[i]);s.configure(command=cmd)
@@ -83,7 +94,9 @@ class LiveMixin:
         self.live_window.protocol('WM_DELETE_WINDOW',unlock)
     def theme20(self,toggle=True):
         if toggle:self.d['theme']='dark' if self.d['theme']=='light' else 'light'
-        dark=self.d['theme']=='dark';s=ttk.Style(self.root);s.theme_use('clam');bg='#252830' if dark else '#f0f0f0';fg='#eeeeee' if dark else '#151515';s.configure('.',background=bg,foreground=fg);s.configure('TEntry',fieldbackground='#414650' if dark else 'white');s.configure('TCombobox',fieldbackground='#414650' if dark else 'white');self.root.configure(bg=bg)
+        studio.theme(self)
+        if toggle:
+            self.store()
     def diagnostic20(self):
         messagebox.showinfo('Диагностика','MIDI входы:\n'+'\n'.join(mido.get_input_names())+'\n\nMIDI выходы:\n'+'\n'.join(mido.get_output_names())+'\n\nCQ5: '+self.vars['project'].get())
     def remote20(self):

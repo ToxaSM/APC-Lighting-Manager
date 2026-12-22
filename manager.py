@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import mido
 import copy, re, shutil, datetime
-import cq5
+import cq5, studio
 from editor14 import EditorMixin
 from live20 import LiveMixin
 from extras20 import ExtraMixin
@@ -25,7 +25,7 @@ def msg(note,pad): return mido.Message('note_on',channel=pad['level'],note=note,
 def defaults():
     p=[dict(color=0,level=0,label='',active_level=6,managed=False) for _ in range(64)]
     p[59]=dict(color=3,level=0,label='Шар белый',active_level=6,managed=True)
-    return dict(profiles={},macros={},theme='light',banks={},admin_pin=None,extra_inputs=[],github_repo='ToxaSM/APC-Lighting-Manager',auto_updates=True,pads=p, hardware_out='',hardware_in='',virtual_in='APC_TO_PRODMX',virtual_out='PRODMX_TO_APC',exe='',project='',mode='direct',watch=False,process='Pro2.exe')
+    return dict(profiles={},macros={},theme='dark',banks={},admin_pin=None,extra_inputs=[],github_repo='ToxaSM/APC-Lighting-Manager',auto_updates=True,pads=p, hardware_out='',hardware_in='',virtual_in='APC_TO_PRODMX',virtual_out='PRODMX_TO_APC',exe='',project='',mode='direct',watch=False,process='Pro2.exe')
 
 def load(path=CONFIG):
     d=defaults()
@@ -180,7 +180,7 @@ class Bridge:
                                     if not self.dark:proout.send(m)
                         except Exception as e:
                             if not hardware: raise
-                            hardware.close(); hardware=None; retry=now+1; self.events.put('Переподключение APC: '+str(e))
+                            self.ready.clear(); hardware.close(); hardware=None; retry=now+1; self.events.put('Переподключение APC: '+str(e))
                         self.stop.wait(.005)
                 finally:
                     for port in extras.values():port.close()
@@ -201,42 +201,7 @@ class App(EditorMixin, LiveMixin, UpdateMixin, ExtraMixin, MixerMixin):
         if self.icon_path.exists():
             try: root.iconbitmap(str(self.icon_path))
             except tk.TclError: pass
-        top=ttk.Frame(root,padding=12); top.pack(fill='both',expand=True)
-        ttk.Label(top,text='APC mini MK2  /  Lighting Manager',font=('Segoe UI',20,'bold')).pack(anchor='w')
-        toolbar=ttk.Frame(top);toolbar.pack(fill='x',pady=(8,10))
-        for name,fn,helptext in [
-            ('Открыть CQ5…',self.project_open14,'Открыть проект PRO DMX для редактирования'),
-            ('Микшеры…',self.mixers21,'Выбрать фейдер и сцены, яркостью которых он управляет'),
-            ('Монитор',self.live20,'Управление сценами и уровнями через MIDI-мост'),
-            ('Запустить PRO DMX',self.start,'Запустить PRO DMX с выбранным режимом подключения')]:
-            btn=ttk.Button(toolbar,text=name,command=lambda fn=fn:self.safe(fn));btn.pack(side='left',padx=(0,6));tip(btn,helptext)
-        body=ttk.Frame(top); body.pack(fill='both',expand=True)
-        grid=ttk.LabelFrame(body,text='Матрица APC — вид сверху',padding=8); grid.pack(side='left',anchor='n')
-        # Fixed pixel cells: labels and window resizing cannot change pad geometry.
-        for r in range(8):
-            for c in range(8):
-                n=note_at(r,c); cell=tk.Frame(grid,width=76,height=60); cell.grid(row=r,column=c,padx=2,pady=2); cell.pack_propagate(False)
-                b=tk.Button(cell,command=lambda n=n:self.select(n),font=('Segoe UI',9),wraplength=68,padx=0,pady=0); b.pack(fill='both',expand=True); self.buttons[n]=b
-        editor=ttk.LabelFrame(body,text='Настройки кнопки',padding=12); editor.pack(side='right',fill='y',padx=(10,0))
-        self.title=ttk.Label(editor,font=('Segoe UI',12,'bold')); self.title.pack(anchor='w')
-        self.levels14=LEVELS; self.setup14(editor)
-        self.label=tk.StringVar(); ttk.Entry(editor,textvariable=self.label,width=35).pack(fill='x',pady=5)
-        ttk.Label(editor,text='Цвет (Velocity 0–127)').pack(anchor='w')
-        pal=ttk.Frame(editor); pal.pack(pady=5)
-        self.swatches=[]
-        for i,col in enumerate(COLORS):
-            b=tk.Button(pal,bg='#'+col,activebackground='#'+col,width=2,height=1,command=lambda i=i:self.color(i)); b.grid(row=i//16,column=i%16,padx=0,pady=0); self.swatches.append(b)
-        self.color_var=tk.IntVar(); self.level=tk.StringVar(); self.preview=ttk.Label(editor); self.preview.pack(anchor='w')
-        ttk.Label(editor,text='Яркость неактивной кнопки').pack(anchor='w',pady=(8,0)); ttk.Combobox(editor,textvariable=self.level,values=[str(x)+'%' for x in LEVELS],state='readonly').pack(fill='x')
-        self.active_level=tk.StringVar(); ttk.Label(editor,text='Яркость активной кнопки').pack(anchor='w'); ttk.Combobox(editor,textvariable=self.active_level,values=[str(x)+'%' for x in LEVELS],state='readonly').pack(fill='x')
-        self.managed=tk.BooleanVar(); ttk.Checkbutton(editor,text='Фиксировать цвет в MIDI-мосте',variable=self.managed).pack(anchor='w')
-        ttk.Button(editor,text='Записать в выбранную кнопку',command=self.commit).pack(fill='x',pady=5)
-        ttk.Button(editor,text='Проверить выбранную кнопку',command=lambda:self.safe(self.test)).pack(fill='x')
-        ttk.Label(editor,text='Проверка меняет только LED, не сцену.').pack(anchor='w')
-        ttk.Separator(editor).pack(fill='x',pady=12)
-        ttk.Button(editor,text='Удалить выбранную кнопку',command=lambda:self.safe(self.delete_pad)).pack(fill='x',pady=(0,5))
-        ttk.Button(editor,text='Сбросить все 64 кнопки…',command=lambda:self.safe(self.reset_pads)).pack(fill='x')
-        self.status=tk.StringVar(value='Готово'); ttk.Label(top,textvariable=self.status,wraplength=980).pack(anchor='w',pady=(8,0))
+        studio.build(self,COLORS,LEVELS)
         # Persistent variables are independent of the settings window.
         for key in ('hardware_in','hardware_out','virtual_in','virtual_out','exe','project'):
             self.vars[key]=tk.StringVar(value=self.d[key])
@@ -421,13 +386,19 @@ class App(EditorMixin, LiveMixin, UpdateMixin, ExtraMixin, MixerMixin):
         return self.d['pads'][n]['label']
     def redraw(self):
         scene_names={n:self.doc['scenes'][i]['name'] for i,n in self.notes14().items() if n is not None}
+        self.count.configure(text=f'Сцен на панели · {len(scene_names)}    Выбрано · {len(self.multi)}')
         for n,b in self.buttons.items():
-            p=self.d['pads'][n]; name=scene_names.get(n) or p['label']; c=COLORS[p['color']]; rgb=[int(c[i:i+2],16) for i in (0,2,4)]; factor=max(.27,LEVELS[p['level']]/100); bg='#'+''.join(f'{max(28,int(x*factor)):02x}' for x in rgb); fg='black' if sum(int(bg[i:i+2],16) for i in (1,3,5))>460 else 'white'; b.configure(bg=bg,fg=fg,activebackground=bg,relief='sunken' if n==self.sel or n in self.multi else 'raised',text=f'{n}\n{name[:18]}'+('…' if len(name)>18 else '') if name else str(n))
+            p=self.d['pads'][n]
+            b.draw(scene_names.get(n) or p['label'],'#'+COLORS[p['color']] if p['color'] else None,n==self.sel or n in self.multi,active=self.live_active[n])
     def select(self,n):
         if getattr(self,'selection_loaded',False): self.commit()
-        self.sel=n; self.multi={n}; self.anchor=n; self.selection_loaded=True; p=self.d['pads'][n]; self.title.configure(text=f'Кнопка MIDI Note {n}'); self.label.set(p['label']); self.level.set(str(LEVELS[p['level']])+'%'); self.active_level.set(str(LEVELS[p['active_level']])+'%'); self.managed.set(p['managed']); self.color(p['color']); self.redraw(); self.update_scene()
+        self.sel=n; self.multi={n}; self.anchor=n; self.selection_loaded=True; p=self.d['pads'][n]; self.title.configure(text=f'Кнопка {n}  ·  Настройки'); self.label.set(p['label']); self.level.set(str(LEVELS[p['level']])+'%'); self.active_level.set(str(LEVELS[p['active_level']])+'%'); self.managed.set(p['managed']); self.color(p['color']); self.redraw(); self.update_scene()
     def color(self,i):
-        self.color_var.set(i); self.preview.configure(text=f'Velocity {i}  •  #{COLORS[i]}')
+        self.swatches[self.color_var.get()].delete('all')
+        self.color_var.set(i)
+        self.preview.configure(text=f'{i}  ·  #{COLORS[i]}')
+        for k,c in enumerate(('white','black')):
+            self.swatches[i].create_rectangle(k,k,17-k,15-k,outline=c)
     def commit(self):
         p=dict(color=self.color_var.get(),level=LEVELS.index(int(self.level.get().strip('%'))),label=self.label.get(),active_level=LEVELS.index(int(self.active_level.get().strip('%'))),managed=self.managed.get())
         if p!=self.d['pads'][self.sel]: self.remember(); self.d['pads'][self.sel]=p

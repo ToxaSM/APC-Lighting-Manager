@@ -14,6 +14,18 @@ class UI(unittest.TestCase):
                 path=Path(t)/'fixture.cq5';path.write_bytes(RAW)
                 app.load_project14(str(path))
                 self.assertIn('A',app.buttons[57].cget('text'))
+                root.update_idletasks()
+                sizes={(b.winfo_width(),b.winfo_height()) for b in app.buttons.values()}
+                self.assertEqual(len(sizes),1)
+                self.assertGreater(app.buttons[0].winfo_width(),40)
+                app.buttons[57].invoke()
+                self.assertEqual(app.sel,57)
+                with patch.object(app,'store'):
+                    app.theme20()
+                    self.assertEqual(app.d['theme'],'light')
+                app.live20();app.live_tick20();root.update_idletasks()
+                self.assertEqual(len(app.live_buttons),64)
+                app.live_window.destroy()
                 app.mixers21();root.update_idletasks()
                 self.assertTrue(app.mixer_window.winfo_exists())
                 app.mixer_window.grab_release();app.mixer_window.destroy()
