@@ -1,0 +1,47 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install --only-binary=:all: -r requirements.txt pyinstaller==6.16.0
+      - run: python manager.py --self-test
+      - run: python -m unittest discover -s tests -v
+      - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name APC_Lighting_Manager --icon apc.ico --add-data "apc.ico;." --hidden-import mido.backends.rtmidi --hidden-import rtmidi --hidden-import pystray._win32 manager.py
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APC-Windows
+          path: dist/*.exe
+      - name: Publish new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ver = python -c "from update20 import VERSION; print(VERSION)"
+          $tag = "v$ver"
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne $tag) { throw "Tag/version mismatch" }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { Write-Host "Release already exists; not overwriting"; exit 0 }
+          gh release create $tag dist/APC_Lighting_Manager.exe dist/APC_Lighting_Manager_Setup.exe --target $env:GITHUB_SHA --title "APC Lighting Manager $ver" --generate-notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

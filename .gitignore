@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+*.cq5
+*.cqt
+config.json
+backup-*.json
+*.bak
