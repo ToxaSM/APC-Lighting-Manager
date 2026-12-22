@@ -18,7 +18,8 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
-      - run: python -m pip install --only-binary=:all: -r requirements.txt pyinstaller==6.16.0
+      - run: |
+          python -m pip install --only-binary=:all: -r requirements.txt pyinstaller==6.16.0
       - run: python manager.py --self-test
       - run: python -m unittest discover -s tests -v
       - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name APC_Lighting_Manager --icon apc.ico --add-data "apc.ico;." --hidden-import mido.backends.rtmidi --hidden-import rtmidi --hidden-import pystray._win32 manager.py
