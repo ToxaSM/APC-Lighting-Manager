@@ -3,7 +3,54 @@ import json, re, sys, threading, urllib.request, urllib.parse, webbrowser, hashl
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk,messagebox,simpledialog
-VERSION='2.2.0'
+VERSION='2.2.1'
+
+def restart_env():
+    # A onefile restart must unpack into its own directory after the old
+    # bootloader has removed _MEIPASS. Keep the parent process unchanged.
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith('_PYI_') and k.upper()!='_MEIPASS2'}
+    env['PYINSTALLER_RESET_ENVIRONMENT']='1'
+    return env
+
+UPDATE_SCRIPT=r'''$ErrorActionPreference='Stop'
+$p=$env:APC_UPDATE_EXE
+$n=$env:APC_UPDATE_NEW
+$bak=$p+'.bak'
+$tmp=$p+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+$installed=$false
+try {
+    Wait-Process -Id ([int]$env:APC_UPDATE_PID) -ErrorAction SilentlyContinue
+    [IO.File]::Copy($n,$tmp)
+    if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $env:APC_UPDATE_HASH) { throw 'SHA-256 mismatch' }
+    # The outer PyInstaller process can still have the executable locked.
+    for ($i=0; $i -lt 60; $i++) {
+        if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($env:APC_UPDATE_PROCESS)) -ErrorAction SilentlyContinue) { throw 'PRO DMX is running' }
+        try {
+            [IO.File]::Replace($tmp,$p,$bak)
+            $installed=$true
+            break
+        } catch {
+            if ($i -eq 59 -or !(Test-Path -LiteralPath $tmp)) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    $env:PYINSTALLER_RESET_ENVIRONMENT='1'
+    $test=Start-Process -FilePath $p -WorkingDirectory ([IO.Path]::GetDirectoryName($p)) -ArgumentList '--self-test' -PassThru -Wait
+    if ($test.ExitCode -ne 0) { throw 'EXE self-test failed' }
+    Start-Process -FilePath $p -WorkingDirectory ([IO.Path]::GetDirectoryName($p))
+} catch {
+    $msg=$_.Exception.Message
+    if ($installed -and (Test-Path -LiteralPath $bak)) {
+        try { [IO.File]::Copy($bak,$p,$true) } catch { $msg+=' / '+$_.Exception.Message }
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][System.Windows.Forms.MessageBox]::Show($msg,'APC Lighting Manager')
+    exit 1
+} finally {
+    Remove-Item -LiteralPath $tmp,$n -Force -ErrorAction SilentlyContinue
+}
+'''
+
 def version(s):
     m=re.fullmatch(r'v?(\d+)\.(\d+)(?:\.(\d+))?',s)
     if not m:raise ValueError('Неподдерживаемый тег версии')
@@ -98,6 +145,7 @@ class UpdateMixin:
                         if size>300*1024*1024:raise ValueError('Слишком большой файл')
                         h.update(b);f.write(b)
                 if h.hexdigest()!=asset['digest'][7:]:raise ValueError('SHA-256 не совпадает')
+                self.update_hash=h.hexdigest()
                 self.download_result=(target,None)
             except Exception as e:
                 if target:target.unlink(missing_ok=True)
@@ -115,9 +163,16 @@ class UpdateMixin:
         self.store()
         self.stop_bridge()
         if self.bridge and self.bridge.thread.is_alive():target.unlink(missing_ok=True);raise RuntimeError('Мост не остановился')
-        env=dict(os.environ,APC_UPDATE_NEW=str(target),APC_UPDATE_EXE=sys.executable,APC_UPDATE_PID=str(os.getpid()),APC_UPDATE_PROCESS=self.d.get('process','Pro2.exe'))
-        script=r"""$ErrorActionPreference='Stop'; $p=$env:APC_UPDATE_EXE; $n=$env:APC_UPDATE_NEW; $bak=$p+'.bak'; Wait-Process -Id ([int]$env:APC_UPDATE_PID) -ErrorAction SilentlyContinue; if(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($env:APC_UPDATE_PROCESS)) -ErrorAction SilentlyContinue){exit 2}; try { Copy-Item -LiteralPath $p -Destination $bak -Force; Copy-Item -LiteralPath $n -Destination $p -Force; Start-Process -FilePath $p; Remove-Item -LiteralPath $n -Force } catch { if(Test-Path -LiteralPath $bak){Copy-Item -LiteralPath $bak -Destination $p -Force}; throw }"""
-        subprocess.Popen(['powershell.exe','-NoProfile','-NonInteractive','-Command',script],env=env)
+        env=dict(restart_env(),APC_UPDATE_NEW=str(target),APC_UPDATE_EXE=sys.executable,
+                 APC_UPDATE_PID=str(os.getpid()),APC_UPDATE_PROCESS=self.d.get('process','Pro2.exe'),
+                 APC_UPDATE_HASH=self.update_hash)
+        try:
+            subprocess.Popen(['powershell.exe','-NoProfile','-NonInteractive','-Command',UPDATE_SCRIPT],
+                             env=env,cwd=str(Path(sys.executable).parent),creationflags=subprocess.CREATE_NO_WINDOW)
+        except OSError as exc:
+            target.unlink(missing_ok=True)
+            messagebox.showerror('Обновление',str(exc))
+            return
         if self.remote:self.remote.shutdown();self.remote.server_close()
         if self.tray:self.tray.stop()
         self.root.destroy()

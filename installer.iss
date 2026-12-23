@@ -1,7 +1,7 @@
 [Setup]
 AppId=APCLightingManager
 AppName=APC Lighting Manager
-AppVersion=2.2.0
+AppVersion=2.2.1
 DefaultDirName={localappdata}\Programs\APC Lighting Manager
 DefaultGroupName=APC Lighting Manager
 PrivilegesRequired=lowest
