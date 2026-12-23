@@ -21,7 +21,10 @@ $installed=$false
 try {
     Wait-Process -Id ([int]$env:APC_UPDATE_PID) -ErrorAction SilentlyContinue
     [IO.File]::Copy($n,$tmp)
-    if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $env:APC_UPDATE_HASH) { throw 'SHA-256 mismatch' }
+    $algo=[System.Security.Cryptography.SHA256]::Create()
+    try { $hash=[BitConverter]::ToString($algo.ComputeHash([IO.File]::ReadAllBytes($tmp))).Replace('-','') }
+    finally { $algo.Dispose() }
+    if ($hash -ne $env:APC_UPDATE_HASH) { throw 'SHA-256 mismatch' }
     # The outer PyInstaller process can still have the executable locked.
     for ($i=0; $i -lt 60; $i++) {
         if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($env:APC_UPDATE_PROCESS)) -ErrorAction SilentlyContinue) { throw 'PRO DMX is running' }
